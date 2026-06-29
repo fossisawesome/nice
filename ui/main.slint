@@ -1,0 +1,135 @@
+import { TabBar, TabData } from "tab_bar.slint";
+import { TextSurface, TextEditEvent } from "text_surface.slint";
+import { Sidebar, SidebarRow } from "sidebar.slint";
+import { SearchBar } from "search_bar.slint";
+
+export { TabData, TextEditEvent, SidebarRow }
+
+export component AppWindow inherits Window {
+    title: "nice";
+    width: 900px;
+    height: 600px;
+
+    in property <[TabData]> tabs: [];
+    callback tab-clicked(int);
+    callback tab-closed(int);
+    callback new-tab-clicked();
+
+    callback open-clicked();
+    callback save-clicked();
+    callback save-as-clicked();
+    callback open-folder-clicked();
+
+    in property <[SidebarRow]> sidebar-rows: [];
+    callback sidebar-row-clicked(int);
+
+    in property <[string]> editor-lines: [""];
+    in property <int> cursor-line: 0;
+    in property <int> cursor-col: 0;
+    callback editor-edit(TextEditEvent);
+    callback editor-cursor-clicked(float, float);
+    callback editor-shortcut(string, bool);
+
+    in property <bool> search-visible: false;
+    in property <bool> search-show-replace: false;
+    in property <string> search-match-status: "";
+    in property <string> search-query: "";
+    in property <string> search-replacement: "";
+    callback search-query-changed(string);
+    callback search-replacement-changed(string);
+    callback search-find-next();
+    callback search-replace-one();
+    callback search-replace-all();
+    callback search-closed();
+
+    in property <bool> active-tab-changed-externally: false;
+    callback reload-clicked();
+
+    in property <bool> show-close-confirm: false;
+    callback close-confirm-save();
+    callback close-confirm-discard();
+    callback close-confirm-cancel();
+
+    VerticalLayout {
+        HorizontalLayout {
+            height: 28px;
+            alignment: start;
+            TouchArea { clicked => { root.open-clicked(); } Text { text: "Open"; color: #d4d4d4; } }
+            TouchArea { clicked => { root.save-clicked(); } Text { text: "Save"; color: #d4d4d4; } }
+            TouchArea { clicked => { root.save-as-clicked(); } Text { text: "Save As"; color: #d4d4d4; } }
+            TouchArea { clicked => { root.open-folder-clicked(); } Text { text: "Open Folder"; color: #d4d4d4; } }
+        }
+        if active-tab-changed-externally: Rectangle {
+            height: 28px;
+            background: #5a3d00;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 8px;
+                Text { text: "File changed on disk"; color: #f0c674; vertical-alignment: center; }
+                TouchArea { clicked => { root.reload-clicked(); } Text { text: "Reload"; color: #f0c674; } }
+            }
+        }
+        if search-visible: SearchBar {
+            show-replace: root.search-show-replace;
+            match-status: root.search-match-status;
+            query: root.search-query;
+            replacement: root.search-replacement;
+            query-changed(q) => { root.search-query-changed(q); }
+            replacement-changed(r) => { root.search-replacement-changed(r); }
+            find-next => { root.search-find-next(); }
+            replace-one => { root.search-replace-one(); }
+            replace-all => { root.search-replace-all(); }
+            closed => { root.search-closed(); }
+        }
+        HorizontalLayout {
+            Sidebar {
+                rows: root.sidebar-rows;
+                row-clicked(i) => { root.sidebar-row-clicked(i); }
+            }
+            VerticalLayout {
+                TabBar {
+                    tabs: root.tabs;
+                    tab-clicked(i) => { root.tab-clicked(i); }
+                    tab-closed(i) => { root.tab-closed(i); }
+                    new-tab-clicked => { root.new-tab-clicked(); }
+                }
+                TextSurface {
+                    lines: root.editor-lines;
+                    cursor-line: root.cursor-line;
+                    cursor-col: root.cursor-col;
+                    edit(e) => { root.editor-edit(e); }
+                    cursor-clicked(l, c) => { root.editor-cursor-clicked(l, c); }
+                    shortcut(key, shift) => { root.editor-shortcut(key, shift); }
+                }
+            }
+        }
+    }
+
+    if show-close-confirm: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #000000a0;
+
+        Rectangle {
+            width: 320px;
+            height: 120px;
+            background: #2d2d2d;
+            border-radius: 4px;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Text { text: "Save changes before closing this tab?"; color: #d4d4d4; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    TouchArea { clicked => { root.close-confirm-save(); } Text { text: "Save"; color: #d4d4d4; } }
+                    TouchArea { clicked => { root.close-confirm-discard(); } Text { text: "Don't Save"; color: #d4d4d4; } }
+                    TouchArea { clicked => { root.close-confirm-cancel(); } Text { text: "Cancel"; color: #d4d4d4; } }
+                }
+            }
+        }
+    }
+}

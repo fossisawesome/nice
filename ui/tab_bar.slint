@@ -1,0 +1,45 @@
+export struct TabData {
+    title: string,
+    active: bool,
+}
+
+export component TabBar inherits Rectangle {
+    in property <[TabData]> tabs: [];
+    callback tab-clicked(int);
+    callback tab-closed(int);
+    callback new-tab-clicked();
+
+    height: 32px;
+    background: #2d2d2d;
+
+    HorizontalLayout {
+        alignment: start;
+        for tab[i] in tabs: Rectangle {
+            background: tab.active ? #1e1e1e : #2d2d2d;
+            width: 140px;
+            TouchArea {
+                clicked => { tab-clicked(i); }
+            }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                Text {
+                    text: tab.title;
+                    color: #d4d4d4;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                close-area := TouchArea {
+                    width: 16px;
+                    clicked => { tab-closed(i); }
+                    Text { text: "x"; color: #d4d4d4; vertical-alignment: center; }
+                }
+            }
+        }
+        new-tab-area := TouchArea {
+            width: 28px;
+            clicked => { new-tab-clicked(); }
+            Text { text: "+"; color: #d4d4d4; vertical-alignment: center; horizontal-alignment: center; }
+        }
+    }
+}
