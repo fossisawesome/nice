@@ -1,20 +1,3 @@
-#[derive(Default)]
-pub struct SearchState {
-    pub open: bool,
-    pub replace_open: bool,
-    pub query: String,
-    pub replace_with: String,
-    pub matches: Vec<(usize, usize)>,
-    pub current_match: Option<usize>,
-}
-
-impl SearchState {
-    pub fn refresh(&mut self, haystack: &str) {
-        self.matches = find_matches(haystack, &self.query);
-        self.current_match = if self.matches.is_empty() { None } else { Some(0) };
-    }
-}
-
 pub fn find_matches(haystack: &str, query: &str) -> Vec<(usize, usize)> {
     if query.is_empty() {
         return Vec::new();
@@ -32,22 +15,6 @@ pub fn find_matches(haystack: &str, query: &str) -> Vec<(usize, usize)> {
 
 pub fn line_for_offset(haystack: &str, offset: usize) -> usize {
     haystack[..offset.min(haystack.len())].matches('\n').count() + 1
-}
-
-pub fn replace_one(haystack: &str, replacement: &str, at: (usize, usize)) -> String {
-    let mut result = String::with_capacity(haystack.len());
-    result.push_str(&haystack[..at.0]);
-    result.push_str(replacement);
-    result.push_str(&haystack[at.1..]);
-    result
-}
-
-pub fn replace_all(haystack: &str, query: &str, replacement: &str) -> (String, usize) {
-    if query.is_empty() {
-        return (haystack.to_string(), 0);
-    }
-    let count = haystack.matches(query).count();
-    (haystack.replace(query, replacement), count)
 }
 
 #[cfg(test)]
@@ -71,18 +38,5 @@ mod tests {
         assert_eq!(line_for_offset(text, 0), 1);
         assert_eq!(line_for_offset(text, 5), 2);
         assert_eq!(line_for_offset(text, 10), 3);
-    }
-
-    #[test]
-    fn replace_one_swaps_only_the_target_range() {
-        let result = replace_one("foo bar foo", "BAZ", (4, 7));
-        assert_eq!(result, "foo BAZ foo");
-    }
-
-    #[test]
-    fn replace_all_swaps_every_occurrence() {
-        let (result, count) = replace_all("foo bar foo", "foo", "baz");
-        assert_eq!(result, "baz bar baz");
-        assert_eq!(count, 2);
     }
 }

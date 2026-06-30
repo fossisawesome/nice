@@ -1,42 +1,33 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use crate::textsurface::LineBuffer;
-
+/// Per-tab metadata. The actual text content lives in the floem `Editor`/`Document`
+/// owned by the view tree (see `main.rs`); this struct tracks everything the rest
+/// of the app needs without going through the view layer.
 pub struct Tab {
-    pub content: LineBuffer,
+    pub id: u64,
     pub path: Option<PathBuf>,
     pub is_dirty: bool,
     pub language: Option<String>,
     pub changed_externally: bool,
-    pub cursor_line: usize,
-    pub cursor_col: usize,
+    /// Only read once, at the moment the tab's view is constructed.
+    pub initial_text: String,
 }
 
 impl Tab {
-    pub fn new_empty() -> Self {
+    pub fn new_empty(id: u64) -> Self {
         Self {
-            content: LineBuffer::new(),
+            id,
             path: None,
             is_dirty: false,
             language: None,
             changed_externally: false,
-            cursor_line: 0,
-            cursor_col: 0,
+            initial_text: String::new(),
         }
     }
 
-    pub fn from_file(path: PathBuf, text: &str) -> Self {
+    pub fn from_file(id: u64, path: PathBuf, text: String) -> Self {
         let language = language_for_path(&path);
-        Self {
-            content: LineBuffer::from_str(text),
-            path: Some(path),
-            is_dirty: false,
-            language,
-            changed_externally: false,
-            cursor_line: 0,
-            cursor_col: 0,
-        }
+        Self { id, path: Some(path), is_dirty: false, language, changed_externally: false, initial_text: text }
     }
 
     pub fn set_path(&mut self, path: PathBuf) {
@@ -64,50 +55,13 @@ pub fn language_for_path(path: &std::path::Path) -> Option<String> {
     path.extension().map(|ext| ext.to_string_lossy().to_string())
 }
 
-pub async fn pick_and_read_file() -> Result<(PathBuf, Arc<String>), String> {
-    let handle = rfd::AsyncFileDialog::new()
-        .pick_file()
-        .await
-        .ok_or_else(|| "No file selected".to_string())?;
-
-    let path = handle.path().to_path_buf();
+pub fn read_file_at(path: PathBuf) -> Result<(PathBuf, String), String> {
     let contents = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-
-    Ok((path, Arc::new(contents)))
+    Ok((path, contents))
 }
 
-pub async fn read_file_at(path: PathBuf) -> Result<(PathBuf, Arc<String>), String> {
-    let contents = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    Ok((path, Arc::new(contents)))
-}
-
-pub async fn save_file(path: Option<PathBuf>, text: String) -> Result<PathBuf, String> {
-    let path = match path {
-        Some(path) => path,
-        None => rfd::AsyncFileDialog::new()
-            .save_file()
-            .await
-            .ok_or_else(|| "No file selected".to_string())?
-            .path()
-            .to_path_buf(),
-    };
-
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
-
-    Ok(path)
-}
-
-pub async fn save_file_as(text: String) -> Result<PathBuf, String> {
-    let path = rfd::AsyncFileDialog::new()
-        .save_file()
-        .await
-        .ok_or_else(|| "No file selected".to_string())?
-        .path()
-        .to_path_buf();
-
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
-
-    Ok(path)
+pub fn write_file(path: &std::path::Path, text: &str) -> Result<(), String> {
+    std::fs::write(path, text).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -116,20 +70,20 @@ mod tests {
 
     #[test]
     fn title_shows_untitled_for_new_tab() {
-        let tab = Tab::new_empty();
+        let tab = Tab::new_empty(0);
         assert_eq!(tab.title(), "Untitled");
     }
 
     #[test]
     fn title_shows_dirty_marker() {
-        let mut tab = Tab::new_empty();
+        let mut tab = Tab::new_empty(0);
         tab.is_dirty = true;
         assert_eq!(tab.title(), "Untitled *");
     }
 
     #[test]
     fn title_shows_filename_for_saved_path() {
-        let mut tab = Tab::new_empty();
+        let mut tab = Tab::new_empty(0);
         tab.path = Some(PathBuf::from("/foo/bar.rs"));
         assert_eq!(tab.title(), "bar.rs");
     }

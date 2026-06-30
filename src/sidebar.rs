@@ -98,23 +98,7 @@ fn read_dir_entries(path: &std::path::Path) -> Result<Vec<Entry>, String> {
     Ok(sort_entries(entries))
 }
 
-pub async fn open_folder() -> Result<(PathBuf, Vec<Entry>), String> {
-    let handle = rfd::AsyncFileDialog::new()
-        .pick_folder()
-        .await
-        .ok_or_else(|| "No folder selected".to_string())?;
-
-    let path = handle.path().to_path_buf();
-    let entries = read_dir_entries(&path)?;
-
-    Ok((path, entries))
-}
-
-pub async fn list_dir(path: PathBuf) -> Result<Vec<Entry>, String> {
-    read_dir_entries(&path)
-}
-
-pub fn list_dir_sync(path: &std::path::Path) -> Result<Vec<Entry>, String> {
+pub fn list_dir(path: &std::path::Path) -> Result<Vec<Entry>, String> {
     read_dir_entries(path)
 }
 
@@ -129,26 +113,26 @@ fn unique_path(parent: &Path, base: &str, ext: &str) -> PathBuf {
     candidate
 }
 
-pub async fn create_file(parent: PathBuf) -> Result<(), String> {
-    let path = unique_path(&parent, "new_file", "txt");
+pub fn create_file(parent: &Path) -> Result<(), String> {
+    let path = unique_path(parent, "new_file", "txt");
     std::fs::write(&path, "").map_err(|e| e.to_string())
 }
 
-pub async fn create_folder(parent: PathBuf) -> Result<(), String> {
-    let path = unique_path(&parent, "new_folder", "");
+pub fn create_folder(parent: &Path) -> Result<(), String> {
+    let path = unique_path(parent, "new_folder", "");
     std::fs::create_dir(&path).map_err(|e| e.to_string())
 }
 
-pub async fn rename_path(old: PathBuf, new_name: String) -> Result<(), String> {
+pub fn rename_path(old: &Path, new_name: &str) -> Result<(), String> {
     let parent = old.parent().ok_or_else(|| "Cannot rename root".to_string())?;
-    std::fs::rename(&old, parent.join(new_name)).map_err(|e| e.to_string())
+    std::fs::rename(old, parent.join(new_name)).map_err(|e| e.to_string())
 }
 
-pub async fn delete_path(path: PathBuf, is_dir: bool) -> Result<(), String> {
+pub fn delete_path(path: &Path, is_dir: bool) -> Result<(), String> {
     if is_dir {
-        std::fs::remove_dir_all(&path)
+        std::fs::remove_dir_all(path)
     } else {
-        std::fs::remove_file(&path)
+        std::fs::remove_file(path)
     }
     .map_err(|e| e.to_string())
 }
