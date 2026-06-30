@@ -4,7 +4,7 @@ Behavioral guidelines for autonomous task execution in **nice** — iced/Rust te
 
 ## 1. Search & Verify First
 
-- Unsure about iced 0.13 API behavior (`text_editor`, `Task`, widget layout): check docs or search, don't guess.
+- Unsure about iced 0.14 API behavior (`text_editor`, `Task`, widget layout): check the locally vendored crate source in `~/.cargo/registry/src/` (often more reliable offline than docs/examples, which lag releases), or search, don't guess.
 - Unsure about `rfd` dialog behavior on a platform: verify, don't guess.
 
 ## 2. Autonomous Decisions

@@ -2,45 +2,49 @@
 
 Start every conversation: invoke `/caveman` and `/using-superpowers` skill.
 
-No git commits, git pushes, git adds unless explicitly asked. Limit em dashes in written output.
+Always read the file in /stuff
 
 Guidance for Claude Code when working in this repo.
 
 ## Project Overview
 
-**nice** is a multi-tab text editor, written in Rust, using [Floem](https://github.com/lapce/floem) 0.2 (reactive, single-tree, GPU-accelerated GUI framework — also used by the Lapce editor). Single binary, all UI built as Rust views in `src/main.rs` (no markup files). File dialogs via Floem's own `file_action::{open_file, save_as}` (backed by `rfd` internally, gated behind the `rfd-async-std` feature).
+**nice** is a single-window code editor, written in Rust, using [Iced](https://github.com/iced-rs/iced) 0.14 (Elm-architecture, GPU-accelerated GUI framework). Single binary. Undecorated window with a custom title bar (the design's faux `–`/`▢`/`×` controls are wired to real `iced::window` minimize/maximize/close operations, and the bar itself is drag-to-move). Visual design ported pixel-for-pixel from a Claude Design handoff (`Iced Code Editor - Final.dc.html`, dark mint-on-black IDE chrome) — see git history for the original mockup if questions about intended look/spacing/colors come up.
+
+Repo history: this project started as Slint, pivoted to Floem, had all source deleted, then was rebuilt in Iced (the framework `AGENTS.md` named from the very first commit). If you find stale references to Slint/Floem anywhere outside git history, they're leftover docs, not live code.
 
 ## Architecture
 
+Following the project's established convention from its earlier iterations: **all view-building stays in `main.rs`**; separate files hold self-contained pure-logic/data subsystems only — adding a new module is a real decision, not a default.
+
 ```
 src/
-  main.rs        - AppState (RwSignal-based reactive state), all view-building fns, all command/shortcut handlers
-  tabs.rs        - Tab struct (per-tab metadata only: id/path/dirty/language/changed_externally) + sync file read/write helpers
-  sidebar.rs     - FileNode tree, flatten() for the sidebar list, sync fs ops (new/rename/delete — not yet wired to UI)
-  search.rs      - find_matches/line_for_offset (pure functions, no live highlight)
-  shortcuts.rs   - pure key predicates (matches_save/open/find/etc.), fed from Floem KeyboardEvent in handle_shortcut()
-  persistence.rs - Settings (recent_files, last_folder), JSON in OS config dir, load_sync/save_sync
-  watcher.rs     - notify-based file watcher, polled by a self-rescheduling floem::action::exec_after timer
+  main.rs        - AppState, Message, iced::application wiring, every view-building fn (title bar/rail/sidebar/tabs/editor/status bar/palette/settings), update(), color constants, command palette's static command list
+  tabs.rs        - Tab struct (id, path, title, dirty, content: text_editor::Content, language) + sync file read/write helpers
+  sidebar.rs     - FileNode tree (lazily read via std::fs::read_dir on first expand), flatten() → Row list with ASCII tree-guide prefixes
+  highlight.rs   - RustHighlighter: a custom iced::advanced::text::Highlighter impl (ported line-by-line from the design mockup's own JS tokenizer) giving the live, editable buffer the exact same per-token colors as the source design
+  shortcuts.rs   - pure key predicates (matches_save/palette/settings/quick_open/toggle_sidebar/close_tab/escape), fed from iced::keyboard::Event in handle_keyboard()
+  persistence.rs - Settings (font_size, tab_size, word_wrap, auto_save, theme, last_folder) as JSON in OS config dir via `dirs`, load_sync/save_sync
+assets/
+  CascadiaCode-Regular.ttf          - embedded code/UI font (IBM Plex Mono from the design isn't available offline; this was already in the repo's git history from an earlier iteration)
+  SymbolsNerdFontMono-Regular.ttf   - embedded fallback for the unicode glyphs the design uses as literal characters (▥ ◎ ▦ ⎇ ⌕ ⚙ ▸ ▾ etc.) — registered alongside Cascadia so iced's font fallback covers both
 ```
 
-- `AppState` (`src/main.rs`) — single `Clone`-able struct of `RwSignal`/`Rc<RefCell<_>>` fields: `tabs: RwSignal<Vec<tabs::Tab>>`, `active_tab`, `editors` (id → live Floem `Editor` handle registry), `sidebar_tree`, `search_*` signals, `settings`, `watcher`, `pending_close`. Cloning `AppState` is cheap (clones `Rc`s/`RwSignal` handles, not the underlying data) — every closure that needs state gets its own `state.clone()`.
-- The actual text buffer for each tab is **not** stored on `Tab` — it lives inside Floem's own `text_editor()` view (a `floem_editor_core`-backed `Document`/rope). `Tab` only tracks metadata. To read/mutate a tab's text, look it up by id in `AppState::editors` and use `editor.doc().text()` / `editor.doc().edit_single(Selection::region(start, end), text, EditType::Other)`.
-- Multi-tab content area uses Floem's built-in `tab()` view (`views/tab.rs`): all tab `Editor`s stay mounted (just hidden via `display: none` when inactive), so switching tabs never loses cursor/undo state. `tab()`'s `active_fn` returns a plain `usize` index aligned with `AppState::tabs`.
-- Lists (tab bar, sidebar rows) use `dyn_stack()`, keyed by id/path. **Important**: `dyn_stack`/`tab()` only re-invoke `view_fn` when the *key set* changes (add/remove), not on field mutations of an existing item — so anything that can change after creation (tab title's dirty marker, sidebar row's expanded chevron, active-tab bold) must be wrapped in `label(move || ...)` (reactive) rather than baked into a static string at `view_fn` time, and must look itself up live by id/path against the signal rather than trust the frozen item passed into `view_fn`.
-- No async I/O anywhere: `floem::file_action::{open_file, save_as}` are callback-based (not futures) and folder/file reads are plain sync `std::fs` calls — there is no `slint::spawn_local` equivalent in this codebase, and none is needed.
-- Settings (`recent_files`, `last_folder`) are saved synchronously right after each mutation (open-folder, push-recent) rather than on window close — Floem 0.2's `EventListener` enum has no close-intercept event.
+- `AppState` (`src/main.rs`) is the Elm-architecture model: `tabs: Vec<tabs::Tab>` (each owns its own `text_editor::Content` directly — no separate registry needed since only the active tab is ever rendered), `active: Option<u64>`, `root: Option<sidebar::FileNode>`, plus sidebar/palette/settings UI state and `persistence::Settings`.
+- `Message` enum + free `update(state: &mut AppState, message: Message) -> Task<Message>` + free `view(state: &AppState) -> Element<Message>` are passed to `iced::application(AppState::new, update, view)` in `main()`.
+- Sidebar/file tree is a **real filesystem tree**, not mock data: `sidebar::FileNode::root(path)` eagerly reads one level; `FileNode::toggle(path)` lazily reads a folder's children the first time it's expanded.
+- Editor's syntax highlighting is real and live: `text_editor(&tab.content).highlight_with::<highlight::RustHighlighter>((), |color, _theme| Format { color: Some(*color), font: None })`. The line-number gutter is a plain `column` of labels placed in a `row` next to the editor — `text_editor` defaults to `Length::Shrink` height (sized to its full content, not internally clipped/scrolled), so wrapping `row![gutter, editor]` in one shared outer `scrollable` keeps both in lockstep without any manual scroll-offset syncing.
+- Window controls dispatch real `iced::window` operations via `window::latest().and_then(|id| window::minimize(id, true))` (same pattern for maximize/close/drag) since this is a single-window app with no app-tracked `window::Id`.
+- Settings are saved synchronously right after each mutation (`persistence::save_sync`) rather than on window close.
+- Git branch in the status bar is read via a synchronous `git rev-parse --abbrev-ref HEAD` shell-out against the opened folder — no `git2` dependency, just a `std::process::Command` call.
 
-### Known Floem 0.2 constraints (don't re-litigate — verified against the locally vendored crate source, which differs from the GitHub `main` branch / docs.floem.dev in several places)
-- `floem::file_action` is feature-gated behind `rfd-async-std` (or `rfd-tokio`) — must be enabled in `Cargo.toml` or `open_file`/`save_as` don't exist.
-- No `Overlay` view in 0.2 (added later upstream). The close-confirm modal is a plain `container(...)` styled with `.absolute().inset(0.0)...z_index(10)`, hidden via `.apply_if(condition, |s| s.hide())`.
-- No `prelude::el`/`listener` alias, no `Key`/`Modifiers`/`KeyboardEvent` in the prelude — import from `floem::keyboard::{Key, KeyEvent, Modifiers, NamedKey}` and `floem::event::{Event, EventListener, EventPropagation}` directly. Keyboard handlers receive `&Event`; match `Event::KeyDown(ke)` to get a `&KeyEvent`, whose `ke.key.logical_key` is the actual `Key` enum (`ke.key` itself is a raw `floem_winit::event::KeyEvent`).
-- `Stack::horizontal`/`Stack::vertical`/`Label::new`/`Label::derived`/`Empty::new` (seen in newer examples) don't exist in 0.2 — use the free functions `h_stack(tuple)`, `v_stack(tuple)`, `label(closure)` (reactive) / a bare `&str`/`String` (static, both impl `IntoView` directly), `empty()`.
-- `Selection::region(start, end)` takes 2 args in 0.2, not 3 (no `CursorAffinity` parameter — that's a newer upstream addition).
-- `text_editor()`'s default keymap already handles all line/character editing (arrows, backspace, enter, home/end, etc.) — `shortcuts.rs` only needs to cover app-level Ctrl/Cmd-modified shortcuts (save/open/new tab/find/replace/close tab/next tab), not character input.
-- No syntax highlighting wired up (`SimpleStyling::new()` is used as-is) — same limitation as before the migration, just via a different mechanism now.
-- Sidebar inline new/rename/delete row is **not yet ported** — `sidebar.rs` still has the fs-op functions (`create_file`, `create_folder`, `rename_path`, `delete_path`) but nothing in `main.rs`'s sidebar view calls them yet.
-- File-type icons (codicon glyphs, per-extension colors) are not implemented — sidebar rows show a plain `▸`/`▾` chevron only.
-- Search/replace still can't live-highlight matches and only recomputes match positions on query change or tab switch (not on every keystroke in the editor) — same limitation as before the migration. Replace itself, however, now uses `doc.edit_single` on precise match ranges (reverse-order for replace-all to avoid offset drift) instead of rebuilding the whole buffer, so cursor position is no longer reset to (0,0) on replace.
+### Known Iced 0.14 constraints / deliberate scope boundaries (don't re-litigate)
+- `iced::widget::container::Style`/`button::Style` etc. have no built-in `backdrop-filter: blur` equivalent — modals/panels use the design's real `rgba(...)` colors directly (iced's normal alpha compositing) rather than true blur; visually very close against the mostly-flat backdrop, but not pixel-identical.
+- `Padding::from([...])` only supports 2-element/scalar arrays in this iced version, not 4-element CSS-shorthand arrays — use the local `pad(top, right, bottom, left)` / `pad2(vertical, horizontal)` helpers in `main.rs` instead of trying `Padding::from` directly.
+- `iced::widget::horizontal_space()` doesn't exist in 0.14 — use the local `hspace()` helper (wraps `iced::widget::space::horizontal()`).
+- Settings with no real target behavior in the *source design itself* (cursor style Block/Line/Underline, minimap toggle, font-family select, density Comfortable/Compact, the light theme swatch) stay selectable/persisted-in-session but don't change rendering — the mockup never specified a minimap, alternate font files, or a light palette either, so there's nothing concrete to implement against.
+- Most command-palette entries (`Format Document`, `Toggle Terminal`, `Git: Commit`, `Split Editor Right`, `Find in Files`) have no handler in the source mockup's JS and stay listed-but-inert here too. `Open Folder…`, `Go to File…`, `Open Settings`, and `Change Color Theme` are real (folder/file pickers via `rfd::FileDialog`, settings modal, dark/light toggle).
+- `rfd` dialogs are called synchronously inside `update()` (not via `Task::perform` + `AsyncFileDialog`) — briefly blocks the UI thread while the native picker is open, which is standard/acceptable for a modal file dialog and avoids `Send`-across-await complications with GTK/portal backends.
+- Tab key inside the editor uses `text_editor`'s default `Edit::Indent` behavior — the `tab_size` setting is stored/persisted but not used to override the Tab key's behavior (would require fully replacing `text_editor`'s default key bindings via `.key_binding()`, which is a bigger lift than this setting's value justifies).
 
 ## Build & Run
 
@@ -52,27 +56,27 @@ cargo build --release  # optimized binary → target/release/nice
 ## Development Notes
 
 ### Adding a UI action
-- Build the view in a `*_view(state: AppState) -> impl IntoView` function in `main.rs`, cloning `state` once per closure that needs it.
-- Write the actual logic in a free `cmd_*`/`fn` taking `&AppState` or `AppState` (by value if it needs to be moved into a callback), not inline in the view closure.
-- Mutate state via `RwSignal::set`/`.update(|v| ...)` — there's no separate `refresh()` step; views that read a signal via `.get()`/`.with()` re-render automatically.
+- Build the view in a `*_view(state: &AppState) -> Element<Message>` function in `main.rs`.
+- Add a `Message` variant, handle it in `update()`. Mutate `AppState` fields directly — there's no separate `refresh()` step; `view()` is re-run from the new state after every `update()`.
+- Anything that should survive restarts goes through `persistence::Settings` + `persistence::save_sync()`.
 
 ### State
-- All state on `AppState` (`src/main.rs`) — `Clone` is cheap (Rc/RwSignal handles), so every closure gets `state.clone()` rather than borrowing.
-- Tab text content lives in Floem's `Editor`/`Document`, not on `AppState` — go through `AppState::editor_for(id)` / `AppState::text_for(id)`.
+- All state on `AppState` (`src/main.rs`). Tab text content lives directly on `Tab::content: text_editor::Content` (not in a side registry) — go through `AppState::active_tab()` / `AppState::active_tab_mut()`.
 
 ## Testing
 
-Pure-logic tests live in `#[cfg(test)] mod tests` in `tabs.rs`, `sidebar.rs`, `search.rs`, `shortcuts.rs`. Run `cargo test`.
+Pure-logic tests live in `#[cfg(test)] mod tests` in `tabs.rs`, `sidebar.rs`, `highlight.rs`, `shortcuts.rs`, `persistence.rs`. Run `cargo test`.
 
 Manual check after changes:
-1. `cargo run`
-2. Open a file, edit it, confirm title shows `*` (dirty) then save, confirms title clears `*`.
-3. New tab, switch tabs, close a dirty tab → confirm modal (Save/Don't Save/Cancel).
-4. Save As for a new name.
-5. Open a `.rs` file → plain text only, no syntax highlighting (see "Known Floem constraints" above).
-6. Ctrl+F / Ctrl+H → search/replace strip appears above editor.
-7. Click a sidebar folder → expands/collapses (no inline New/Rename/Delete row yet — not ported).
-8. Edit an open file externally → "File changed on disk" banner + Reload button.
+1. `cargo run` — undecorated 1280×800 window, custom title bar, dark mint-on-black chrome.
+2. Command palette: "Open Folder…" → pick a folder → Explorer tree populates from disk; expand/collapse folders.
+3. Click a file → opens a real tab with file contents, line numbers, and live syntax coloring.
+4. Type in the editor → tab shows `*` (dirty); Ctrl+S saves → `*` clears; confirm the file on disk actually changed.
+5. Close a dirty tab → Save/Don't Save/Cancel modal; close a clean tab → closes immediately.
+6. Ctrl+K → command palette opens, typing filters the list; click the backdrop or Escape closes it.
+7. Settings gear (or Ctrl+,): font size slider resizes editor text live; word wrap and auto save toggle real behavior; switch categories (Appearance/Keybindings/Extensions).
+8. Activity rail: Extensions icon swaps the sidebar panel; Files/Search/Git icons all show the Explorer tree (matches the source design's actual logic — only Extensions has a distinct panel).
+9. Window controls (–/▢/×) minimize/maximize/close the real window; dragging the title bar moves it.
 
 ## Comments
 
